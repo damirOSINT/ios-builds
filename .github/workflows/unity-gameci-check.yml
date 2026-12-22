@@ -1,7 +1,7 @@
 name: unity-gameci-check
 
-# Activates a Personal license with Unity's licensing client, retrying while
-# the license server times out, and checks that the editor starts.
+# Which editor image starts after a Personal license is activated with
+# Unity's licensing client.
 
 on:
   workflow_dispatch:
@@ -10,36 +10,30 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        v: [2023.2.20f1, 6000.0.87f1, 6000.6.10f1]
     steps:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
           sudo docker image prune -af > /dev/null
-      - name: Activate with retries
+      - name: Activate and open a project
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          V: ${{ matrix.v }}
         run: |
           cat > a.sh <<'SH'
           C=$(find /opt/unity -name Unity.Licensing.Client -type f | head -1)
-          "$C" --help 2>&1 | grep -E "^\s*--" | head -40
-          ok=0
-          for i in 1 2 3; do
-            echo "=== attempt $i"
-            "$C" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | grep -vi password
-            echo "--- update"
-            "$C" --update-license --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | grep -vi password | tail -8
-            echo "--- entitlements"
-            "$C" --showEntitlements 2>&1 | grep -iE "editor|personal|product|status|entitlement" | head -12
-            find / -xdev \( -iname "*.ulf" -o -iname "*Entitlement*.xml" \) 2>/dev/null | head
-            pkill -f Unity.Licensing.Client; sleep 3; ls -d /tmp/*Unity* /tmp/*nity* 2>/dev/null; rm -rf /tmp/Unity-* /tmp/CoreFxPipe_*
-            unity-editor -batchmode -nographics -quit -logFile /tmp/t.log; rc=$?
-            echo "editor exit: $rc"
-            grep -E "entitlement|Licensing::Module\] (Error|Succ)|UDS|No valid" /tmp/t.log | head -15
-            [ $rc = 0 ] && { ok=1; break; }
-            sleep 60
-          done
-          "$C" --deactivate-all --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | tail -3
-          [ $ok = 1 ]
+          "$C" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | grep -E "Seat ID|Status|successfully|ail"
+          mkdir -p /p/Assets
+          unity-editor -batchmode -nographics -quit -projectPath /p -logFile /tmp/t.log; rc=$?
+          echo "editor exit: $rc"
+          grep -E "UDS|No valid|fatal|Batchmode quit|Exiting batchmode" /tmp/t.log | head -8
+          "$C" --deactivate-all --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | tail -2
+          exit $rc
           SH
-          docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD -v "$PWD/a.sh:/a.sh" unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0 bash /a.sh
+          docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD -v "$PWD/a.sh:/a.sh" "unityci/editor:ubuntu-$V-ios-4.0.0" bash /a.sh
