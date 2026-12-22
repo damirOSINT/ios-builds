@@ -98,7 +98,7 @@ jobs:
   xcode:
     needs: unity
     if: ${{ !cancelled() && (needs.unity.result == 'success' || inputs.run_id != '') }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       PS_KEY: ${{ secrets.PS_KEY }}
