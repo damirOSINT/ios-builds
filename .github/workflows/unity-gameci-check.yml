@@ -1,7 +1,7 @@
 name: unity-gameci-check
 
-# Builds an empty project with game-ci to see that the Unity account
-# activates the way it did for earlier builds.
+# Activates a Personal license with Unity's licensing client, retrying while
+# the license server times out, and checks that the editor starts.
 
 on:
   workflow_dispatch:
@@ -15,19 +15,24 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
           sudo docker image prune -af > /dev/null
-      - name: Empty project
-        run: |
-          mkdir -p proj/Assets proj/ProjectSettings proj/Packages
-          echo "m_EditorVersion: 6000.6.10f1" > proj/ProjectSettings/ProjectVersion.txt
-          echo '{"dependencies":{}}' > proj/Packages/manifest.json
-          cd proj && git init -q && git add -A && git -c user.name=ci -c user.email=ci@local commit -qm init
-      - uses: game-ci/unity-builder@v6
+      - name: Activate with retries
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          targetPlatform: iOS
-          unityVersion: 6000.6.10f1
-          customImage: unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0
-          projectPath: proj
-          allowDirtyBuild: true
+        run: |
+          cat > a.sh <<'SH'
+          C=$(find /opt/unity -name Unity.Licensing.Client -type f | head -1)
+          "$C" --help 2>&1 | grep -E "^\s*--" | head -40
+          ok=0
+          for i in 1 2 3 4 5 6; do
+            echo "=== attempt $i"
+            "$C" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | grep -E "Seat ID|Status|Activation|Details|license file" 
+            unity-editor -batchmode -nographics -quit -logFile /tmp/t.log; rc=$?
+            echo "editor exit: $rc"
+            [ $rc = 0 ] && { ok=1; break; }
+            sleep 30
+          done
+          "$C" --return-ulf --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" 2>&1 | tail -3
+          [ $ok = 1 ]
+          SH
+          docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD -v "$PWD/a.sh:/a.sh" unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0 bash /a.sh
