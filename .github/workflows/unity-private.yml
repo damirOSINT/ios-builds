@@ -1,0 +1,127 @@
+name: unity-private
+
+# Builds a Unity project for iOS. The project comes in as an encrypted
+# archive and everything produced from it leaves encrypted (key: PS_KEY), so
+# nothing of it can be read from this public repository or its logs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Encrypted project archive"
+        required: true
+      run_id:
+        description: "Skip Unity and use the Xcode project of this run"
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  UNITY_IMAGE: "unityci/editor:ubuntu-6000.0.87f1-ios-4.0.0"
+  ENC: "openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY"
+
+jobs:
+  unity:
+    if: inputs.run_id == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PS_KEY: ${{ secrets.PS_KEY }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          sudo docker image prune -af > /dev/null
+          df -h /
+
+      - name: Fetch the project
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          curl -sSfL --retry 3 -o p.enc "$URL"
+          $ENC -d -in p.enc | tar xzf - && rm p.enc
+          ls -d proj
+
+      - name: Build the Xcode project
+        env:
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -uo pipefail
+          docker pull -q "$UNITY_IMAGE"
+          mkdir -p logs
+          docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD -v "$PWD/proj:/proj" -v "$PWD/logs:/logs" "$UNITY_IMAGE" bash -c '
+            unity-editor -batchmode -nographics -quit -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /logs/act.log
+            echo "activate exit: $?"
+            unity-editor -batchmode -nographics -quit -buildTarget iOS -projectPath /proj -executeMethod RuBuild.BuildIOS -logFile /logs/build.log
+            echo "build exit: $?"
+            unity-editor -batchmode -nographics -quit -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /logs/ret.log
+          '
+          sudo chown -R "$(id -u)" proj logs
+          # compiler errors name code, not content
+          grep -E "error CS[0-9]+|RuBuild (result|font)|Scripts have compiler errors" logs/build.log | sort -u | head -40 || true
+
+      - name: Encrypt the logs
+        if: always()
+        run: tar czf - logs | $ENC -out logs.enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-logs
+          path: logs.enc
+          retention-days: 2
+
+      - name: Pack the Xcode project
+        run: |
+          set -euo pipefail
+          [ -d proj/build/iOS/xcode ] || { echo "::error::no Xcode project"; exit 1; }
+          tar czf - -C proj/build/iOS xcode | $ENC -out xcode.enc
+          ls -la xcode.enc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xcode
+          path: xcode.enc
+          retention-days: 2
+          compression-level: 0
+
+  xcode:
+    needs: unity
+    if: ${{ !cancelled() && (needs.unity.result == 'success' || inputs.run_id != '') }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      PS_KEY: ${{ secrets.PS_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: xcode
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Build the app without signing
+        run: |
+          set -euo pipefail
+          $ENC -d -in xcode.enc | tar xzf - && rm xcode.enc && cd xcode
+          if ! xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos \
+              -destination 'generic/platform=iOS' -derivedDataPath dd \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+              build > build.log 2>&1; then
+            grep -E "error:" build.log | head -30; tail -10 build.log; exit 1
+          fi
+          tail -3 build.log
+          app="$(find dd/Build/Products -name '*.app' -maxdepth 2 | head -1)"
+          mkdir -p ipa/Payload && cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry ../../app.ipa Payload)
+          cd .. && ls -la app.ipa && openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY -in app.ipa -out app.enc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: app.enc
+          retention-days: 2
+          compression-level: 0
