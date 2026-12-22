@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  UNITY_IMAGE: "unityci/editor:ubuntu-6000.0.87f1-ios-4.0.0"
+  UNITY_IMAGE: "unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0"
   ENC: "openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY"
 
 jobs:

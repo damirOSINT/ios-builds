@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 env:
-  UNITY_IMAGE: "unityci/editor:ubuntu-6000.0.87f1-ios-4.0.0"
+  UNITY_IMAGE: "unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0"
 
 jobs:
   check:
@@ -35,7 +35,7 @@ jobs:
           docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD "$UNITY_IMAGE" bash -c '
             unity-editor -batchmode -nographics -quit -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /tmp/act.log
             echo "activate exit: $?"
-            grep -iE "licens|entitlement|seat|error|token|login" /tmp/act.log | grep -v -i password | head -60
+            grep -v -iE "password|token|@" /tmp/act.log | tail -40
             ls -la ~/.local/share/unity3d/Unity/ 2>/dev/null
             unity-editor -batchmode -nographics -quit -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /tmp/ret.log
             echo "return exit: $?"
