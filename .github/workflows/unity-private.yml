@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  UNITY_IMAGE: "unityci/editor:ubuntu-6000.6.10f1-ios-4.0.0"
+  UNITY_IMAGE: "unityci/editor:ubuntu-2023.2.20f1-ios-4.0.0"
   ENC: "openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY"
 
 jobs:
@@ -54,11 +54,12 @@ jobs:
           docker pull -q "$UNITY_IMAGE"
           mkdir -p logs
           docker run --rm -e UNITY_EMAIL -e UNITY_PASSWORD -v "$PWD/proj:/proj" -v "$PWD/logs:/logs" "$UNITY_IMAGE" bash -c '
-            unity-editor -batchmode -nographics -quit -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /logs/act.log
-            echo "activate exit: $?"
+            C=$(find /opt/unity -name Unity.Licensing.Client -type f | head -1)
+            "$C" --activate-all --include-personal --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" > /logs/act.log 2>&1
+            grep -E "Seat ID|^Status|Successfully updated" /logs/act.log
             unity-editor -batchmode -nographics -quit -buildTarget iOS -projectPath /proj -executeMethod RuBuild.BuildIOS -logFile /logs/build.log
             echo "build exit: $?"
-            unity-editor -batchmode -nographics -quit -returnlicense -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD" -logFile /logs/ret.log
+            "$C" --deactivate-all --username "$UNITY_EMAIL" --password "$UNITY_PASSWORD" > /logs/ret.log 2>&1
           '
           sudo chown -R "$(id -u)" proj logs
           # compiler errors name code, not content
