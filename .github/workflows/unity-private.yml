@@ -113,9 +113,19 @@ jobs:
         run: |
           set -euo pipefail
           $ENC -d -in xcode.enc | tar xzf - && rm xcode.enc && cd xcode
-          # Unity's script runs il2cpp through a symlink that doesn't resolve here
-          sed -i '' 's#$CONFIGURATION_TEMP_DIR/artifacts/arm64/buildstate/Il2CppOutputProject/IL2CPP/build/#$PROJECT_DIR/Il2CppOutputProject/IL2CPP/build/#' Unity-iPhone.xcodeproj/project.pbxproj
-          grep -c 'PROJECT_DIR/Il2CppOutputProject/IL2CPP/build/deploy' Unity-iPhone.xcodeproj/project.pbxproj
+          # Unity's script reaches the sources through symlinks that don't
+          # resolve here: give il2cpp full paths instead
+          python3 - <<'PY'
+          p = 'Unity-iPhone.xcodeproj/project.pbxproj'
+          s = open(p).read()
+          s = s.replace('$CONFIGURATION_TEMP_DIR/artifacts/arm64/buildstate/Il2CppOutputProject/IL2CPP/build/', '$PROJECT_DIR/Il2CppOutputProject/IL2CPP/build/')
+          for opt, rel in (('baselib-directory', 'Libraries'), ('generatedcppdir', 'Il2CppOutputProject/Source/il2cppOutput'),
+                           ('custom-il2-cpp-root', 'Il2CppOutputProject/IL2CPP')):
+              old = '--%s=\\"%s\\"' % (opt, rel)
+              assert old in s, opt
+              s = s.replace(old, '--%s=\\"$PROJECT_DIR/%s\\"' % (opt, rel))
+          open(p, 'w').write(s)
+          PY
           if ! xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos \
               -destination 'generic/platform=iOS' -derivedDataPath dd \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
