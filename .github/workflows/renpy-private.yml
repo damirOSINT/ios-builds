@@ -46,6 +46,7 @@ jobs:
           "$SDK/renpy.sh" "$SDK/launcher" ios_create "$PWD/proj" "$PWD/xc" > build.log 2>&1
           cd xc
           p="$(find . -maxdepth 1 -name '*.xcodeproj' | head -1)"
+          sed -i "" "s/-lpython3.9/-lpython2.7/g" "$p/project.pbxproj"
           scheme="$(xcodebuild -project "$p" -list -json | python3 -c "import sys,json;print(json.load(sys.stdin)['project']['schemes'][0])")"
           xcodebuild -project "$p" -scheme "$scheme" -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath dd \
