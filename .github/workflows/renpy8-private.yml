@@ -1,0 +1,82 @@
+name: renpy8-private
+
+# Builds an encrypted Ren'Py 8 project into an unsigned IPA. Input and outputs
+# are AES-encrypted with the PS_KEY secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL of the encrypted project archive"
+        required: true
+      version:
+        description: "Ren'Py version"
+        default: "8.4.1"
+      bundle:
+        description: "Bundle identifier"
+        required: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      PS_KEY: ${{ secrets.PS_KEY }}
+      RENPY_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Get the SDK
+        run: |
+          set -euo pipefail
+          for k in sdk.tar.bz2 renios.zip rapt.zip; do
+            curl -sSfL -o "$k" "https://www.renpy.org/dl/${RENPY_VERSION}/renpy-${RENPY_VERSION}-$k"
+          done
+          tar xjf sdk.tar.bz2
+          cd "renpy-${RENPY_VERSION}-sdk"
+          unzip -q ../renios.zip && unzip -q ../rapt.zip
+          echo "SDK=$PWD" >> "$GITHUB_ENV"
+      - name: Get the project
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          curl -sSfL -o proj.enc "$URL"
+          openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY -in proj.enc | tar xf -
+          rm proj.enc
+          if [ -f proj/game/gui/window_icon.png ]; then
+            sips -s format png -z 1024 1024 proj/game/gui/window_icon.png --out proj/ios-icon.png >/dev/null
+          fi
+      - name: Build
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+        run: |
+          set -euo pipefail
+          "$SDK/renpy.sh" "$SDK/launcher" ios_create "$PWD/proj" "$PWD/xc" > build.log 2>&1
+          cd xc
+          p="$(find . -maxdepth 1 -name '*.xcodeproj' | head -1)"
+          scheme="$(xcodebuild -project "$p" -list -json | python3 -c "import sys,json;print(json.load(sys.stdin)['project']['schemes'][0])")"
+          xcodebuild -project "$p" -scheme "$scheme" -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE" build >> ../build.log 2>&1
+          app="$(find dd/Build/Products -maxdepth 2 -name '*.app' | head -1)"
+          mkdir -p ipa/Payload && cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry ../../app.ipa Payload)
+      - name: Encrypt
+        if: always()
+        run: |
+          set -uo pipefail
+          enc() { openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY -in "$1" -out "$2"; }
+          [ -f build.log ] && enc build.log log.enc
+          [ -f app.ipa ] && enc app.ipa app.enc
+          true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: log.enc
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: app.enc
+          retention-days: 1
