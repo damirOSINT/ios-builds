@@ -52,7 +52,10 @@ jobs:
       - name: Build
         run: |
           set -uo pipefail
-          ls -d /Applications/Xcode*.app; xcodebuild -version
+          # The newest Xcode on the image: Godot's libraries are built with a recent SDK.
+          new="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          [ -n "$new" ] && sudo xcode-select -s "$new"
+          xcodebuild -version
           cd build
           proj="$(find . -maxdepth 1 -name '*.xcodeproj' | head -1)"
           scheme="$(basename "$proj" .xcodeproj)"
