@@ -1,0 +1,55 @@
+name: godot-metal-private
+
+# Runs an encrypted job (a pack and a script) with stock Godot on the
+# runner's Metal device. Input and output are encrypted with PS_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL of the encrypted job archive"
+        required: true
+      godot:
+        description: "Godot version"
+        default: "4.7.2"
+      runner:
+        description: "Runner"
+        default: "macos-15"
+
+jobs:
+  run:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    env:
+      PS_KEY: ${{ secrets.PS_KEY }}
+      V: ${{ inputs.godot }}
+    steps:
+      - name: Get Godot
+        run: |
+          set -euo pipefail
+          curl -sSfL -o godot.zip "https://github.com/godotengine/godot-builds/releases/download/${V}-stable/Godot_v${V}-stable_macos.universal.zip"
+          unzip -q godot.zip && rm godot.zip
+          sw_vers; sysctl -n machdep.cpu.brand_string
+          system_profiler SPDisplaysDataType | head -20
+      - name: Run the job
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -uo pipefail
+          curl -sSfL -o job.enc "$URL"
+          openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY -in job.enc | tar xf -
+          rm job.enc
+          mkdir -p job/out
+          export GODOT="$PWD/Godot.app/Contents/MacOS/Godot"
+          cd job && bash run.sh > out/run.log 2>&1 || true
+          ls out | wc -l
+      - name: Encrypt the output
+        if: always()
+        run: |
+          tar cf - -C job out | openssl enc -aes-256-cbc -pbkdf2 -md sha256 -pass env:PS_KEY -out out.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: out.enc
+          retention-days: 1
