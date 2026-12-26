@@ -1,0 +1,22 @@
+; Shell project: only used to make Godot write the iOS Xcode project. A pack
+; exported for the same Godot version replaces this project's pack.
+config_version=5
+
+[application]
+
+config/name="Shell"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("@FEATURE@", "Mobile")
+config/icon="res://icon.png"
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/show_image=false
+
+[display]
+
+window/handheld/orientation=4
+
+[rendering]
+
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

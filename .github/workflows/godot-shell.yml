@@ -1,0 +1,92 @@
+name: godot-shell
+
+# Builds a stock Godot iOS app around an empty project, for the device and
+# for the simulator. A pack exported for the same Godot version runs in it
+# after replacing game.pck.
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot:
+        description: "Godot version"
+        default: "4.7.2"
+      runner:
+        description: "Runner"
+        default: "macos-26"
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      V: ${{ inputs.godot }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot and its iOS template
+        run: |
+          set -euo pipefail
+          mkdir -p dl && cd dl
+          base="https://github.com/godotengine/godot-builds/releases/download/${V}-stable"
+          curl -sSfL -o godot.zip "$base/Godot_v${V}-stable_macos.universal.zip"
+          unzip -q godot.zip && rm godot.zip
+          dest="$HOME/Library/Application Support/Godot/export_templates/${V}.stable"
+          mkdir -p "$dest"
+          python3 ../tools/zipmember.py "$base/Godot_v${V}-stable_export_templates.tpz" templates/ios.zip "$dest/ios.zip"
+          echo "${V}.stable" > "$dest/version.txt"
+          unzip -l "$dest/ios.zip" | awk '{print $1, $4}' | head -60
+          echo "GODOT=$PWD/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+
+      - name: Write the Xcode project
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          sed "s|@FEATURE@|${V%.*}|" shells/godot/project.godot.in > shells/godot/project.godot
+          cd shells/godot
+          "$GODOT" --headless --import > import.log 2>&1 || true
+          "$GODOT" --headless --export-release "iOS" ../../build/game.ipa 2>&1 | tail -30 || true
+          cd ../../build
+          find . -maxdepth 2 | head -40
+          ls -d *.xcodeproj
+
+      - name: Build
+        run: |
+          set -uo pipefail
+          ls -d /Applications/Xcode*.app; xcodebuild -version
+          cd build
+          proj="$(find . -maxdepth 1 -name '*.xcodeproj' | head -1)"
+          scheme="$(basename "$proj" .xcodeproj)"
+          for sdk in iphoneos iphonesimulator; do
+            dest='generic/platform=iOS'; [ $sdk = iphonesimulator ] && dest='generic/platform=iOS Simulator'
+            xcodebuild -project "$proj" -scheme "$scheme" -configuration Release -sdk $sdk \
+              -destination "$dest" -derivedDataPath "dd-$sdk" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+              build > "$sdk.log" 2>&1
+            echo "$sdk: exit $?"
+            grep -E "error:|BUILD" "$sdk.log" | sort | uniq -c | head -20
+            app="$(find "dd-$sdk/Build/Products" -maxdepth 2 -name '*.app' | head -1)"
+            [ -n "$app" ] || continue
+            mkdir -p "out/$sdk" && cp -R "$app" "out/$sdk/game.app"
+            find "out/$sdk/game.app" -name '*.pck' -delete
+            lipo -info "out/$sdk/game.app/game" || true
+            (cd "out/$sdk" && zip -qry "../../$sdk.zip" game.app)
+          done
+          ls -la *.zip
+          test -f iphoneos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell
+          path: |
+            build/*.zip
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: |
+            build/*.log
+            shells/godot/import.log
+            build/*/*.plist
+          retention-days: 1
