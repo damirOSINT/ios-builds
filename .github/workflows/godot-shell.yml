@@ -51,7 +51,7 @@ jobs:
 
       - name: Build
         run: |
-          set -uo pipefail
+          set +e
           # The newest Xcode on the image: Godot's libraries are built with a recent SDK.
           new="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           [ -n "$new" ] && sudo xcode-select -s "$new"
@@ -60,9 +60,11 @@ jobs:
           proj="$(find . -maxdepth 1 -name '*.xcodeproj' | head -1)"
           scheme="$(basename "$proj" .xcodeproj)"
           for sdk in iphoneos iphonesimulator; do
-            dest='generic/platform=iOS'; [ $sdk = iphonesimulator ] && dest='generic/platform=iOS Simulator'
+            # The template's simulator library is Intel only.
+            dest='generic/platform=iOS'; arch=arm64
+            [ $sdk = iphonesimulator ] && dest='generic/platform=iOS Simulator' && arch=x86_64
             xcodebuild -project "$proj" -scheme "$scheme" -configuration Release -sdk $sdk \
-              -destination "$dest" -derivedDataPath "dd-$sdk" \
+              -destination "$dest" -derivedDataPath "dd-$sdk" ARCHS=$arch ONLY_ACTIVE_ARCH=NO \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
               build > "$sdk.log" 2>&1
             echo "$sdk: exit $?"
@@ -71,6 +73,7 @@ jobs:
             [ -n "$app" ] || continue
             mkdir -p "out/$sdk" && cp -R "$app" "out/$sdk/game.app"
             find "out/$sdk/game.app" -name '*.pck' -delete
+            /usr/libexec/PlistBuddy -c Print "out/$sdk/game.app/Info.plist" | head -80
             lipo -info "out/$sdk/game.app/game" || true
             (cd "out/$sdk" && zip -qry "../../$sdk.zip" game.app)
           done
